@@ -1,0 +1,50 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>VR screen</title>
+<style>body{margin:0;background:#101a2b;color:#fff;font:18px system-ui}p{position:fixed;top:0;left:1em}canvas{display:block}</style>
+<p id="status">Waiting for your PC.</p>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+const video = Object.assign(document.createElement('video'), { muted: true, playsInline: true, autoplay: true });
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+const button = VRButton.createButton(renderer);
+button.addEventListener('click', () => { video.muted = false; video.play(); });
+document.body.append(renderer.domElement, button);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#101a2b');
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 100);
+camera.position.y = 1.6;
+const texture = new THREE.VideoTexture(video);
+texture.colorSpace = THREE.SRGBColorSpace;
+const screen = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.8), new THREE.MeshBasicMaterial({ map: texture }));
+screen.position.set(0, 1.6, -2.2);
+scene.add(screen, new THREE.GridHelper(10, 20, '#4a6490', '#263957'));
+video.onresize = () => screen.scale.y = (16 / 9) / (video.videoWidth / video.videoHeight);
+renderer.setAnimationLoop(() => renderer.render(scene, camera));
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+let pc;
+const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/?role=view&key=${location.hash.slice(1)}`);
+ws.onclose = () => status.textContent = 'Disconnected. Check the link, then reload.';
+ws.onmessage = async e => {
+  const m = JSON.parse(e.data);
+  if (m.sdp) {
+    pc?.close();
+    pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+    pc.ontrack = e => { video.srcObject = e.streams[0]; video.play(); };
+    pc.onicecandidate = e => e.candidate && ws.send(JSON.stringify({ ice: e.candidate }));
+    pc.onconnectionstatechange = () => status.textContent = 'Connection: ' + pc.connectionState;
+    await pc.setRemoteDescription(m.sdp);
+    await pc.setLocalDescription(await pc.createAnswer());
+    ws.send(JSON.stringify({ sdp: pc.localDescription }));
+  } else if (m.ice) await pc.addIceCandidate(m.ice);
+};
+</script>
